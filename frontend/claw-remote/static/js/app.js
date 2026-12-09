@@ -60,6 +60,7 @@ const KIND_LABELS = { glm: 'GLM', claude: 'Claude', codex: 'Codex' };
 const LONG_PROMPT_FILE_THRESHOLD = 7000;
 const SESSION_PROMPT_STORAGE_KEY = 'clawSessionPrompts:v1';
 const PINNED_SESSIONS_KEY = 'clawPinnedSessions:v1';
+const COLLAPSED_PROJECT_GROUPS_KEY = 'clawCollapsedProjectGroups:v1';
 const SESSION_PROMPT_PLAN_TEMPLATE_STORAGE_KEY = 'clawSessionPromptPlanTemplate:v1';
 const DEFAULT_SESSION_PROMPT_PLAN_TEMPLATE = `1、修改文件：
 
@@ -128,6 +129,24 @@ function togglePinSession(name) {
     const idx = pins.indexOf(name);
     if (idx >= 0) pins.splice(idx, 1); else pins.unshift(name);
     localStorage.setItem(PINNED_SESSIONS_KEY, JSON.stringify(pins));
+}
+
+function getCollapsedProjectGroups() {
+    return loadStorageObject(COLLAPSED_PROJECT_GROUPS_KEY);
+}
+
+function isProjectGroupCollapsed(projectId) {
+    return Boolean(getCollapsedProjectGroups()[projectId]);
+}
+
+function setProjectGroupCollapsed(projectId, collapsed) {
+    const groups = getCollapsedProjectGroups();
+    if (collapsed) {
+        groups[projectId] = true;
+    } else {
+        delete groups[projectId];
+    }
+    saveStorageObject(COLLAPSED_PROJECT_GROUPS_KEY, groups);
 }
 
 function getComposerTargetKey() {
@@ -1984,9 +2003,42 @@ async function deleteSession(event, sessionName) {
     }
 }
 
-async function deleteAllHistorySessions(event, sessionNames) {
+function getSessionProject(session) {
+    const workdir = String(session && session.dispatch && session.dispatch.workdir || '').trim();
+    const pathParts = workdir.split('/').filter(Boolean);
+    const gameProjectsIndex = pathParts.lastIndexOf('game-projects');
+    if (gameProjectsIndex >= 0 && pathParts[gameProjectsIndex + 1]) {
+        const directory = pathParts[gameProjectsIndex + 1];
+        return directory.endsWith('_wiki') ? directory.slice(0, -5) : directory;
+    }
+
+    const name = String(session && session.name || '');
+    const websiteMatch = name.match(/^website-create-(.+?-wiki)-/);
+    if (websiteMatch) return websiteMatch[1];
+    if (name.startsWith('codex-dispatch-watcher-')) return 'system';
+    return 'ungrouped';
+}
+
+function getProjectGroupLabel(projectId) {
+    if (projectId === 'system') return '系统';
+    if (projectId === 'ungrouped') return '未归类';
+    return projectId;
+}
+
+function isDeletableProjectGroup(projectId) {
+    return projectId !== 'system' && projectId !== 'ungrouped';
+}
+
+async function deleteProjectSessions(event, projectId) {
     event.stopPropagation();
-    if (!confirm(`Delete ${sessionNames.length} history sessions? This will kill all running processes in those sessions.`)) return;
+    if (!isDeletableProjectGroup(projectId)) return;
+
+    const sessionNames = sessionsData
+        .filter(session => getSessionProject(session) === projectId)
+        .map(session => session.name);
+    if (sessionNames.length === 0) return;
+    const label = getProjectGroupLabel(projectId);
+    if (!confirm(`Delete all ${sessionNames.length} sessions in ${label}? This will kill their running processes and cannot be undone.`)) return;
 
     try {
         const response = await fetch(apiUrl('api/session/delete-all'), {
@@ -1995,25 +2047,20 @@ async function deleteAllHistorySessions(event, sessionNames) {
             body: JSON.stringify({ names: sessionNames })
         });
         const result = await parseJsonResponse(response);
-        if (result.success) {
-            const deleted = result.deleted || [];
-            showToast(`Deleted ${deleted.length} history session${deleted.length !== 1 ? 's' : ''}`);
-            if (deleted.includes(activeSession)) {
-                clearPendingImages();
-                activeSession = null;
-                activeWindow = null;
-                activePane = null;
-            }
+        const deleted = result.deleted || [];
+        const failed = result.failed || [];
+        if (deleted.includes(activeSession)) {
+            clearPendingImages();
+            activeSession = null;
+            activeWindow = null;
+            activePane = null;
+        }
+        if (deleted.length > 0) {
+            showToast(failed.length > 0 ? `Deleted ${deleted.length}, failed ${failed.length}` : `Deleted ${deleted.length} session${deleted.length !== 1 ? 's' : ''}`,
+                failed.length > 0);
             setTimeout(refreshData, 500);
         } else {
-            const failed = result.failed || [];
-            const deleted = result.deleted || [];
-            if (deleted.length > 0) {
-                showToast(`Deleted ${deleted.length}, failed ${failed.length}`, true);
-                setTimeout(refreshData, 500);
-            } else {
-                showToast('Delete failed: ' + (result.error || 'Unknown error'), true);
-            }
+            showToast('Delete failed: ' + (result.error || 'Unknown error'), true);
         }
     } catch (e) {
         showToast('Error: ' + e.message, true);
@@ -2358,20 +2405,7 @@ function renderSessions(sessions) {
         return '<div class="empty-state">No tmux sessions</div>';
     }
 
-    const nowTs = Math.floor(Date.now() / 1000);
     const pinned = getPinnedSessions();
-    const sorted = sortSessionsForDisplay(sessions);
-    const todaySessions = [];
-    const historySessions = [];
-
-    for (const s of sorted) {
-        const ts = s.created_at_ts || 0;
-        if (pinned.includes(s.name) || s.has_prompt_plan || (ts > 0 && nowTs - ts < 43200)) {
-            todaySessions.push(s);
-        } else {
-            historySessions.push(s);
-        }
-    }
 
     const renderOne = (s) => {
         const isActiveSession = s.name === activeSession;
@@ -2413,34 +2447,56 @@ function renderSessions(sessions) {
         `;
     };
 
-    // If active session is in history, auto-expand
-    const activeInHistory = activeSession && historySessions.some(s => s.name === activeSession);
-    const historyClass = activeInHistory ? 'session-history-list' : 'session-history-list collapsed';
-
-    let html = todaySessions.map(renderOne).join('');
-
-    if (historySessions.length > 0) {
-        html += `
-        <div class="session-history-section">
-            <div class="session-history-toggle" onclick="toggleHistorySessions()">
-                <span class="session-history-chevron">${activeInHistory ? '▼' : '▶'}</span> 历史会话 <span class="session-history-count">(${historySessions.length})</span>
-                <button class="session-history-delete-all" onclick="deleteAllHistorySessions(event, ${JSON.stringify(historySessions.filter(s => !getPinnedSessions().includes(s.name)).map(s => s.name)).replace(/"/g, '&quot;')})">Delete All</button>
-            </div>
-            <div class="${historyClass}">
-                ${historySessions.map(renderOne).join('')}
-            </div>
-        </div>`;
+    const projectGroups = new Map();
+    for (const session of sessions) {
+        const projectId = getSessionProject(session);
+        if (!projectGroups.has(projectId)) projectGroups.set(projectId, []);
+        projectGroups.get(projectId).push(session);
     }
 
-    return html;
+    const groups = Array.from(projectGroups.entries()).map(([projectId, projectSessions]) => ({
+        projectId,
+        sessions: sortSessionsForDisplay(projectSessions)
+    })).sort((a, b) => {
+        const aSession = a.sessions[0];
+        const bSession = b.sessions[0];
+        const aPinned = a.sessions.some(session => pinned.includes(session.name)) ? 1 : 0;
+        const bPinned = b.sessions.some(session => pinned.includes(session.name)) ? 1 : 0;
+        if (aPinned !== bPinned) return bPinned - aPinned;
+        return Number(bSession.display_activity_ts || bSession.last_activity_ts || 0) - Number(aSession.display_activity_ts || aSession.last_activity_ts || 0);
+    });
+
+    return groups.map(({ projectId, sessions: projectSessions }) => {
+        const label = getProjectGroupLabel(projectId);
+        const hasActiveSession = projectSessions.some(session => session.name === activeSession);
+        const collapsed = !hasActiveSession && isProjectGroupCollapsed(projectId);
+        const projectAttr = escapeAttr(projectId);
+        const deleteButton = isDeletableProjectGroup(projectId)
+            ? `<button class="project-group-delete" data-project="${projectAttr}" onclick="deleteProjectSessions(event, this.dataset.project)">Delete all</button>`
+            : '';
+        return `
+            <section class="project-session-section ${collapsed ? 'collapsed' : ''}" data-project="${projectAttr}">
+                <div class="project-session-toggle" data-project="${projectAttr}" onclick="toggleProjectSessions(this.dataset.project)">
+                    <span class="project-session-chevron">${collapsed ? '▶' : '▼'}</span>
+                    <span class="project-session-name">${escapeHtml(label)}</span>
+                    <span class="project-session-count">(${projectSessions.length})</span>
+                    ${deleteButton}
+                </div>
+                <div class="project-session-list">
+                    ${projectSessions.map(renderOne).join('')}
+                </div>
+            </section>`;
+    }).join('');
 }
 
-function toggleHistorySessions() {
-    const list = document.querySelector('.session-history-list');
-    const chevron = document.querySelector('.session-history-chevron');
-    if (!list) return;
-    list.classList.toggle('collapsed');
-    if (chevron) chevron.textContent = list.classList.contains('collapsed') ? '▶' : '▼';
+function toggleProjectSessions(projectId) {
+    const section = document.querySelector(`.project-session-section[data-project="${CSS.escape(projectId)}"]`);
+    if (!section) return;
+    const collapsed = !section.classList.contains('collapsed');
+    section.classList.toggle('collapsed', collapsed);
+    setProjectGroupCollapsed(projectId, collapsed);
+    const chevron = section.querySelector('.project-session-chevron');
+    if (chevron) chevron.textContent = collapsed ? '▶' : '▼';
 }
 
 // Render git changes

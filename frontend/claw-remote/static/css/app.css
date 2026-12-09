@@ -570,13 +570,13 @@ body.prompt-plan-template-open .session-prompt-plan-template-panel {
     color: var(--accent-yellow);
 }
 
-.session-history-section {
+.project-session-section {
     margin-top: 12px;
     padding-top: 8px;
     border-top: 1px dashed var(--border);
 }
 
-.session-history-toggle {
+.project-session-toggle {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -590,11 +590,11 @@ body.prompt-plan-template-open .session-prompt-plan-template-panel {
     user-select: none;
 }
 
-.session-history-toggle:active {
+.project-session-toggle:active {
     color: var(--text-secondary);
 }
 
-.session-history-delete-all {
+.project-group-delete {
     margin-left: auto;
     padding: 2px 8px;
     background: none;
@@ -607,30 +607,30 @@ body.prompt-plan-template-open .session-prompt-plan-template-panel {
     transition: opacity 0.15s, color 0.15s;
 }
 
-.session-history-delete-all:hover {
+.project-group-delete:hover {
     opacity: 1;
     color: var(--danger, #e55353);
     border-color: var(--danger, #e55353);
 }
 
-.session-history-chevron {
+.project-session-chevron {
     font-size: 10px;
     transition: transform 0.15s;
 }
 
-.session-history-count {
+.project-session-count {
     color: var(--text-muted);
     font-weight: 400;
 }
 
-.session-history-list {
+.project-session-list {
     display: flex;
     flex-direction: column;
     gap: 8px;
     margin-top: 4px;
 }
 
-.session-history-list.collapsed {
+.project-session-section.collapsed .project-session-list {
     display: none;
 }
 
