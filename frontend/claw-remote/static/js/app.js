@@ -174,18 +174,25 @@ function showTerminalLoading() {
     }
 }
 
-function getNoSessionsMessage() {
+function getEmptySessionListMessage() {
     const mode = getCurrentMode();
-    if (mode === 'codex') return 'No Codex sessions. Create one to get started.';
-    if (mode === 'claude') return 'No Claude sessions. Create one to get started.';
-    return 'No sessions. Create one to get started.';
+    if (mode === 'codex') return 'No Codex sessions yet.';
+    if (mode === 'claude') return 'No Claude sessions yet.';
+    return 'No sessions yet.';
+}
+
+function getEmptyTerminalMessage() {
+    const mode = getCurrentMode();
+    if (mode === 'codex') return 'Create or select a Codex session to view its terminal output.';
+    if (mode === 'claude') return 'Create or select a Claude session to view its terminal output.';
+    return 'Create or select a session to view its terminal output.';
 }
 
 function showTerminalEmptyState() {
     terminalRawContent = '';
     const terminal = document.getElementById('terminalContent');
     if (terminal) {
-        terminal.textContent = getNoSessionsMessage();
+        terminal.textContent = getEmptyTerminalMessage();
         terminal.scrollTop = 0;
     }
 }
@@ -2418,7 +2425,7 @@ function updateSessionListActiveState() {
 // Render sessions with windows and panes
 function renderSessions(sessions) {
     if (!sessions || sessions.length === 0) {
-        return `<div class="empty-state">${escapeHtml(getNoSessionsMessage())}</div>`;
+        return `<div class="empty-state">${escapeHtml(getEmptySessionListMessage())}</div>`;
     }
 
     const pinned = getPinnedSessions();
