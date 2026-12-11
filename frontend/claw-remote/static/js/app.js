@@ -13,7 +13,7 @@ let activePane = null;
 let paneRequestSequence = 0;
 let latestPaneRequestId = 0;
 let sessionsData = [];
-let lastSessionsHash = '';  // track whether session list actually changed
+let lastSessionsHash = null;  // track whether session list actually changed
 let expandedSessionDetails = new Set();
 let terminalRawContent = '';
 let forceTerminalScrollToBottom = false;
@@ -170,6 +170,22 @@ function showTerminalLoading() {
     const terminal = document.getElementById('terminalContent');
     if (terminal) {
         terminal.textContent = 'Loading session…';
+        terminal.scrollTop = 0;
+    }
+}
+
+function getNoSessionsMessage() {
+    const mode = getCurrentMode();
+    if (mode === 'codex') return 'No Codex sessions. Create one to get started.';
+    if (mode === 'claude') return 'No Claude sessions. Create one to get started.';
+    return 'No sessions. Create one to get started.';
+}
+
+function showTerminalEmptyState() {
+    terminalRawContent = '';
+    const terminal = document.getElementById('terminalContent');
+    if (terminal) {
+        terminal.textContent = getNoSessionsMessage();
         terminal.scrollTop = 0;
     }
 }
@@ -2402,7 +2418,7 @@ function updateSessionListActiveState() {
 // Render sessions with windows and panes
 function renderSessions(sessions) {
     if (!sessions || sessions.length === 0) {
-        return '<div class="empty-state">No tmux sessions</div>';
+        return `<div class="empty-state">${escapeHtml(getNoSessionsMessage())}</div>`;
     }
 
     const pinned = getPinnedSessions();
@@ -2605,6 +2621,10 @@ function updateUI(data) {
         activeSession = sessionsData.length > 0 ? sortSessionsForDisplay(sessionsData)[0].name : null;
         activeWindow = null;
         activePane = null;
+    }
+
+    if (!activeSession) {
+        showTerminalEmptyState();
     }
 
     updateTerminalBadge();
@@ -2928,11 +2948,9 @@ async function refreshData(options = {}) {
     }
 
     try {
-        const [data] = await Promise.all([
-            fetchJson('api/data', 2),
-            refreshActivePane()
-        ]);
+        const data = await fetchJson('api/data', 2);
         updateUI(data);
+        await refreshActivePane();
     } catch (e) {
         console.error('Failed to refresh:', e);
         document.getElementById('statusDot').className = 'status-dot error';
